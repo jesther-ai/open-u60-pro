@@ -32,4 +32,31 @@ assert.equal(parse({...fixture,network_type:'LTE',nr5g_rsrp:0,nrca:'',lteca_stat
 assert.equal(parse({network_type:'NR-SA',lte_rsrp:-90,wan_active_band:3}).primary,null,'reported LTE must not become the serving summary in SA');
 parsed = parse({network_type:'SA',wan_active_band:'n78',lte_rsrp:0,lte_rsrq:0,lte_rssi:0,lteca:'',nr5g_action_band:'n78',nr5g_action_channel:632640,nr5g_pci:635,nr5g_cell_id:12891590913,nr5g_rsrp:-88,nr5g_rsrq:-11,nr5g_snr:12.9,nr5g_rssi:-73,nrca:''});
 assert.equal(parsed.mode,'5G SA');assert.equal(parsed.lte.carriers.length,0,'an NR-prefixed shared active band must not fabricate an LTE carrier');assert.equal(parsed.nr.carriers.length,1);assert.equal(parsed.nr.carriers[0].band,'n78');
+
+// Issue #68: the U60 reports PCI, ARFCN, width and measurements in an extended NR row.
+const threeCarrierSa = {
+  network_type: 'NR5G-SA', nr5g_action_band: 'n78', nr5g_pci: 445,
+  nr5g_action_channel: 635040, nr5g_bandwidth: '100 MHz', nr5g_rsrp: -91,
+  nrca: '0,583,1,28,153390,20,0,-140.0,-43.0,-23.0,-120.0;1,811,2,1,426290,25,0,-99,-13,12.5,-75;'
+};
+parsed = parse(threeCarrierSa);
+assert.deepEqual(parsed.nr.carriers.map(({role, band, pci, channel, bandwidth}) => [role, band, pci, channel, bandwidth]), [
+  ['PCC', 'n78', '445', '635040', '100'],
+  ['SCC 1', 'n28', '583', '153390', '20'],
+  ['SCC 2', 'n1', '811', '426290', '25']
+]);
+assert.deepEqual(parsed.nr.carriers.slice(1).map(({rsrp, rsrq, sinr, rssi}) => [rsrp, rsrq, sinr, rssi]), [
+  [null, null, null, null], [-99, -13, 12.5, -75]
+]);
+assert.equal(parsed.lte.carriers.length, 0);
+
+parsed = parse({...threeCarrierSa, nrca: '0,445,1,78,635040,100,0,-140,-43,-23,-120;0,0,2,28,153390,20MHz;'});
+assert.equal(parsed.nr.carriers.length, 2, 'a repeated PCC must not appear as an SCC');
+assert.equal(parsed.nr.carriers[0].rsrp, -91, 'a repeated PCC must not replace the serving measurements');
+assert.equal(parsed.nr.carriers[1].pci, '0', 'PCI zero is valid');
+assert.equal(parsed.nr.carriers[1].bandwidth, '20', 'strip a firmware MHz suffix');
+
+parsed = parse({...threeCarrierSa, nrca: '0,583,1,28,153390;583,28,0,153390,4294967295;'});
+assert.deepEqual(parsed.nr.carriers.map(({band, bandwidth}) => [band, bandwidth]), [['n78', '100'], ['n28', '']],
+  'incomplete rows must not shift fields and invalid widths must stay unreported');
 console.log('Passed: LTE/NR CA parsing, PCI+channel primary matching, SCC measurements, deduplication, SA/NSA, missing and sentinel readings.');
